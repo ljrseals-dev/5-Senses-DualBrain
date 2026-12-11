@@ -242,7 +242,10 @@ class PlatformRuntime:
                                   grant, "Explicit owner release authorization is still required.")
         self._validate_owner_record(grant, digest=report.artifact_digest)
         if needs_exception and not grant.exception:
-            raise PlatformError("overriding an AI rejection or failed verification requires an exception grant")
+            return PlatformResult(
+                WorkflowState.AWAITING_OWNER, candidate, report, decision, grant,
+                "AI rejection or failed verification remains in force; an explicit owner exception grant is required.",
+            )
         if grant.exception:
             return PlatformResult(WorkflowState.OWNER_AUTHORIZED_EXCEPTION, candidate, report,
                                   decision, grant,
