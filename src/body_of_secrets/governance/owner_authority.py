@@ -80,10 +80,12 @@ class HashChainAuditLog:
     def __init__(self, path: str | os.PathLike[str]):
         self.path = Path(path)
 
-    def _read_verified(self) -> tuple[int, str]:
+    def verified_records(self) -> list[dict[str, Any]]:
+        """Return all records only after validating the complete hash chain."""
         if not self.path.exists():
-            return 0, "0" * 64
+            return []
         sequence, previous = 0, "0" * 64
+        verified: list[dict[str, Any]] = []
         try:
             lines = self.path.read_text(encoding="utf-8").splitlines()
         except OSError as exc:
@@ -91,6 +93,8 @@ class HashChainAuditLog:
         for line in lines:
             try:
                 record = json.loads(line)
+                if not isinstance(record, dict):
+                    raise ValueError("record must be an object")
                 supplied_hash = record.pop("record_hash")
                 if record.get("sequence") != sequence + 1 or record.get("previous_hash") != previous:
                     raise ValueError("broken sequence or chain")
@@ -99,9 +103,16 @@ class HashChainAuditLog:
                     raise ValueError("record hash mismatch")
             except (ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
                 raise OwnerAuthorityError("audit chain invalid; refusing override") from exc
+            verified.append({**record, "record_hash": supplied_hash})
             sequence += 1
             previous = supplied_hash
-        return sequence, previous
+        return verified
+
+    def _read_verified(self) -> tuple[int, str]:
+        records = self.verified_records()
+        if not records:
+            return 0, "0" * 64
+        return len(records), str(records[-1]["record_hash"])
 
     def append(self, event: Mapping[str, Any]) -> tuple[int, str]:
         sequence, previous = self._read_verified()
