@@ -103,3 +103,29 @@ authorize SMTP dispatch, production release, system-level privilege escalation,
 or bypass of consent/suppression requirements. Those execution boundaries must
 independently verify their own approvals, consent state and owner-authorization
 scope.
+
+
+## Delegated permission control
+
+The `DelegationRegistry` reference implementation adds owner-authenticated
+`grant`, `suspend`, `resume` and `revoke` transitions. Each operation is
+bound to a delegation ID, delegate identity, permission and exact scope. Grants
+also bind the delegation expiry in the owner audit record.
+
+- Suspended, revoked, missing and expired delegations are denied by
+  `is_allowed()`.
+- Revoked IDs cannot be resumed or reused.
+- State is persisted with atomic replacement and fsync.
+- On reload, the registry verifies the audit hash chain and replays each
+  delegation's owner-authorized transition history. State that is missing,
+  rolled back or inconsistent with the audit history fails closed.
+- The host must call `is_allowed()` at every tool/agent execution boundary;
+  registering a delegation does not automatically intercept external tools.
+
+The registry and local state file remain a reference implementation. A
+privileged administrator able to rewrite both local state and audit files can
+still tamper with them. Production requires separately administered WORM audit
+storage, filesystem/host hardening, and concurrency protection. The registry
+does not itself revoke credentials in external providers or terminate already
+running tasks; those actions require adapters at the corresponding execution
+boundaries.
