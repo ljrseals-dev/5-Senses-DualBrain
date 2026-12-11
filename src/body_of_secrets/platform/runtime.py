@@ -87,6 +87,8 @@ class PlatformRuntime:
         self.ports=ports
         self.designated_owner_id=designated_owner_id
     def _validate_owner_record(self, record, digest: str | None=None):
+        if record is None:
+            raise PlatformError("owner authorization record is missing")
         if not record.authorized or record.owner_id != self.designated_owner_id:
             raise PlatformError("owner authorization is absent or belongs to another identity")
         if not record.scope.strip() or record.expires_at.tzinfo is None or record.expires_at <= datetime.now(timezone.utc):
@@ -99,7 +101,8 @@ class PlatformRuntime:
         if not isinstance(intent, str) or not intent.strip():
             raise ValueError("intent must be a non-empty string")
         intent_decision=self.ports.brain_c.authorize_intent(intent)
-        if intent_decision.decision != "APPROVE":
+        intent_overridden = intent_decision.decision != "APPROVE"
+        if intent_overridden:
             override=self.ports.owner.override_intent_decision(intent, intent_decision)
             self._validate_owner_record(override)
             if override.target != "intent:"+intent:
@@ -116,7 +119,7 @@ class PlatformRuntime:
         if not report.compiler_identity or not report.test_evidence:
             raise PlatformError("compiler report lacks identity or test evidence")
         decision=self.ports.brain_c.review_build(candidate, report)
-        needs_exception=(decision.decision != "APPROVE" or not report.verification_passed)
+        needs_exception=(intent_overridden or decision.decision != "APPROVE" or not report.verification_passed)
         grant=self.ports.owner.request_release(candidate, report, decision)
         if grant is None:
             return PlatformResult(WorkflowState.AWAITING_OWNER,candidate,report,decision,None,"Owner approval adapter returned no decision.")
