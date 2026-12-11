@@ -55,6 +55,7 @@ class OwnerOverride:
     issued_at: datetime
     expires_at: datetime
     authentication_context: Mapping[str, Any]
+    delegation_expires_at: datetime | None = None
 
 
 @dataclass(frozen=True)
@@ -205,6 +206,10 @@ class OwnerAuthority:
 
         # The record is written before a receipt is returned. The caller must
         # execute only after receiving this receipt and must preserve failed checks.
+        delegation_expiry = (
+            _utc(override.delegation_expires_at, "delegation_expires_at")
+            if override.delegation_expires_at is not None else None
+        )
         event = {
             "event_type": "owner_override_authorized",
             "owner_id": override.owner_id,
@@ -220,6 +225,8 @@ class OwnerAuthority:
             "expires_at": expires.isoformat(),
             "verification_status": "NOT_CHANGED_BY_OVERRIDE",
         }
+        if delegation_expiry is not None:
+            event["delegation_expires_at"] = delegation_expiry.isoformat()
         sequence, digest = self.audit_log.append(event)
         status = (
             "OWNER_AUTHORIZED_EXCEPTION"
@@ -283,17 +290,59 @@ class DelegationRegistry:
         self._records = self._load()
 
     def _load(self) -> dict[str, DelegationRecord]:
+        audit_records = self.authority.audit_log.verified_records()
+        history: dict[str, list[dict[str, Any]]] = {}
+        for event in audit_records:
+            target = event.get("target", "")
+            action = event.get("action")
+            if (
+                event.get("event_type") == "owner_override_authorized"
+                and isinstance(target, str)
+                and target.startswith("delegation:")
+                and action in {"grant", "suspend", "resume", "revoke"}
+            ):
+                delegation_id = target.split(":", 1)[1]
+                history.setdefault(delegation_id, []).append(event)
+
         if not self.state_path.exists():
+            if history:
+                raise OwnerAuthorityError("delegation state missing despite audit history; refusing permissions")
             return {}
         try:
             raw = json.loads(self.state_path.read_text(encoding="utf-8"))
-            if not isinstance(raw, dict):
-                raise ValueError("state must be an object")
-            records = {}
+            if not isinstance(raw, dict) or set(raw) != set(history):
+                raise ValueError("state does not match delegation audit history")
+            records: dict[str, DelegationRecord] = {}
+            expected_status = {
+                "grant": self.ACTIVE,
+                "suspend": self.SUSPENDED,
+                "resume": self.ACTIVE,
+                "revoke": self.REVOKED,
+            }
             for key, item in raw.items():
                 if not isinstance(item, dict) or item.get("delegation_id") != key:
                     raise ValueError("invalid delegation record")
-                records[key] = DelegationRecord(
+                events = history[key]
+                state = None
+                first_grant = None
+                for event in events:
+                    action = event["action"]
+                    if action == "grant" and state is None:
+                        state = self.ACTIVE
+                        first_grant = event
+                    elif action == "suspend" and state == self.ACTIVE:
+                        state = self.SUSPENDED
+                    elif action == "resume" and state == self.SUSPENDED:
+                        state = self.ACTIVE
+                    elif action == "revoke" and state in {self.ACTIVE, self.SUSPENDED}:
+                        state = self.REVOKED
+                    else:
+                        raise ValueError("invalid delegation audit transition")
+                latest = events[-1]
+                expected_target, expected_scope = self._target_scope(
+                    key, item["delegate_id"], item["permission"], item["scope"]
+                )
+                record = DelegationRecord(
                     delegation_id=key,
                     delegate_id=item["delegate_id"],
                     permission=item["permission"],
@@ -303,8 +352,18 @@ class DelegationRegistry:
                     status=item["status"],
                     last_audit_hash=item["last_audit_hash"],
                 )
-                if records[key].status not in {self.ACTIVE, self.SUSPENDED, self.REVOKED}:
-                    raise ValueError("invalid delegation status")
+                if (
+                    latest.get("target") != expected_target
+                    or latest.get("scope") != expected_scope
+                    or latest.get("record_hash") != record.last_audit_hash
+                    or record.status != state
+                    or record.status != expected_status[latest["action"]]
+                    or first_grant is None
+                    or record.granted_at.isoformat() != first_grant.get("authorized_at")
+                    or record.expires_at.isoformat() != first_grant.get("delegation_expires_at")
+                ):
+                    raise ValueError("delegation state differs from verified owner audit")
+                records[key] = record
             return records
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
             raise OwnerAuthorityError("delegation state invalid; refusing permissions") from exc
@@ -364,6 +423,10 @@ class DelegationRegistry:
             raise OwnerAuthorityError("delegation ID already exists; revoked IDs cannot be reused")
         if expires <= now:
             raise OwnerAuthorityError("delegation expiry must be in the future")
+        if authorization.delegation_expires_at is None or _utc(
+            authorization.delegation_expires_at, "delegation_expires_at"
+        ) != expires:
+            raise OwnerAuthorityError("owner grant authorization must bind the delegation expiry")
         target, expected_scope = self._target_scope(
             delegation_id, delegate_id, permission, scope
         )
@@ -375,7 +438,11 @@ class DelegationRegistry:
             self.ACTIVE, receipt.audit_hash,
         )
         self._records[delegation_id] = record
-        self._save()
+        try:
+            self._save()
+        except OwnerAuthorityError:
+            self._records.pop(delegation_id, None)
+            raise
         return record
 
     def _transition(
@@ -412,7 +479,11 @@ class DelegationRegistry:
             receipt.audit_hash,
         )
         self._records[delegation_id] = updated
-        self._save()
+        try:
+            self._save()
+        except OwnerAuthorityError:
+            self._records[delegation_id] = record
+            raise
         return updated
 
     def suspend(self, delegation_id: str, authorization: OwnerOverride) -> DelegationRecord:
