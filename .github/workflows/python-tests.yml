@@ -1,0 +1,39 @@
+name: DualBrain Python contract tests
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - "target-platform/**"
+      - "hardening/**"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dualbrain-python-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  python-tests:
+    name: Python ${{ matrix.python-version }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11", "3.12"]
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install test dependencies
+        run: python -m pip install --upgrade pip pytest cryptography
+      - name: Run complete test suite
+        env:
+          PYTHONPATH: src
+        run: python -m pytest -q
