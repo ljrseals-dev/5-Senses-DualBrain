@@ -14,9 +14,9 @@ from .artifact import Artifact, Sensitivity
 
 
 _FORBIDDEN = [
-    re.compile(r"(?i)api[_-]?key\\s*[:=]"),
-    re.compile(r"(?i)secret\\s*[:=]"),
-    re.compile(r"(?i)password\\s*[:=]"),
+    re.compile(r"(?i)api[_-]?key\s*[:=]"),
+    re.compile(r"(?i)secret\s*[:=]"),
+    re.compile(r"(?i)password\s*[:=]"),
     re.compile(r"(?i)BEGIN (RSA |OPENSSH )?PRIVATE KEY"),
     re.compile(r"(?i)sk-[a-zA-Z0-9]{20,}"),
     re.compile(r"(?i)xox[baprs]-[0-9a-zA-Z-]{10,}"),
