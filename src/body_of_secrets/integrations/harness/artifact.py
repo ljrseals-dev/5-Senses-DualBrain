@@ -68,9 +68,14 @@ class Artifact:
     version: int = 1
     id: str = field(default_factory=lambda: f"art_{uuid.uuid4().hex[:12]}")
 
-    def recompute_digest(self) -> str:
+    def calculate_digest(self) -> str:
+        """Calculate content identity without mutating stored provenance."""
         payload = f"{self.kind.value}|{self.title}|{self.body}|{self.version}"
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def recompute_digest(self) -> str:
+        """Refresh provenance digest when creating or intentionally revising a draft."""
+        digest = self.calculate_digest()
         self.provenance.content_sha256 = digest
         return digest
 
