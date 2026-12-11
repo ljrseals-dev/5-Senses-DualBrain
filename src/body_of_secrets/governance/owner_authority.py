@@ -171,6 +171,15 @@ class OwnerAuthority:
                 raise OwnerAuthorityError(f"{field} must be a non-empty string")
         if not override.risks or any(not isinstance(r, str) or not r.strip() for r in override.risks):
             raise OwnerAuthorityError("security, privacy, legal and operational risks must be identified")
+        risk_text = " ".join(override.risks).casefold()
+        missing_risk_domains = [
+            domain for domain in ("security", "privacy", "legal", "operational")
+            if domain not in risk_text
+        ]
+        if missing_risk_domains:
+            raise OwnerAuthorityError(
+                "risk assessment must address: " + ", ".join(missing_risk_domains)
+            )
         if not isinstance(override.original_ai_decision, Mapping):
             raise OwnerAuthorityError("original AI decision must be preserved as structured evidence")
         if not override.supporting_evidence or any(
@@ -200,7 +209,12 @@ class OwnerAuthority:
             "verification_status": "NOT_CHANGED_BY_OVERRIDE",
         }
         sequence, digest = self.audit_log.append(event)
+        status = (
+            "OWNER_AUTHORIZED_EXCEPTION"
+            if override.action == "authorize_exception"
+            else "OWNER_AUTHORIZED_DECISION"
+        )
         return OverrideReceipt(
             sequence, digest, override.owner_id, override.action,
-            override.target, override.scope, expires,
+            override.target, override.scope, expires, status,
         )
