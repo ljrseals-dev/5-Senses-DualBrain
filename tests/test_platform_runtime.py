@@ -103,6 +103,12 @@ class PlatformRuntimeTests(unittest.TestCase):
                               owner_release=release(exception=True)).run("build")
         self.assertEqual(result.state, WorkflowState.OWNER_AUTHORIZED_EXCEPTION)
 
+
+    def test_ai_rejection_without_exception_stays_awaiting_owner(self):
+        result = self.runtime(build="REJECT", owner_release=release()).run("build")
+        self.assertEqual(result.state, WorkflowState.AWAITING_OWNER)
+        self.assertIn("exception grant is required", result.explanation)
+
     def test_wrong_owner_rejected(self):
         with self.assertRaises(PlatformError):
             self.runtime(owner_release=release(owner_id="other")).run("build")
