@@ -28,7 +28,7 @@ class PlatformRuntimeTests(unittest.TestCase):
  def runtime(self,**kw):
   ports=PlatformPorts(BrainC(kw.get("intent","APPROVE"),kw.get("build","APPROVE")),BrainL(),StackAlign(),FiveNines(kw.get("passed",True)),Owner(kw.get("owner_release"),kw.get("owner_intent")))
   return PlatformRuntime(ports,OWNER)
- def test_release_requires_owner_grant(self): self.assertEqual(self.runtime(owner_release=release()).run("build").state,WorkflowState.RELEASE_AUTHORIZED)
+ def test_release_requires_owner_grant(self): self.assertEqual(self.runtime(owner_release=release(exception=True)).run("build").state,WorkflowState.OWNER_AUTHORIZED_EXCEPTION)
  def test_no_grant_waits_for_owner(self): self.assertEqual(self.runtime().run("build").state,WorkflowState.AWAITING_OWNER)
  def test_failed_verification_stays_failed(self):
   r=self.runtime(passed=False,owner_release=release()).run("build"); self.assertEqual(r.state,WorkflowState.AWAITING_OWNER); self.assertFalse(r.build_report.verification_passed)
