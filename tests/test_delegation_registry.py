@@ -48,6 +48,7 @@ def make_override(action, *, authenticated=True, target=None, scope=None):
         issued_at=NOW - timedelta(seconds=1),
         expires_at=NOW + timedelta(hours=1),
         authentication_context={"authenticated": authenticated, "session": "test"},
+        delegation_expires_at=(NOW + timedelta(hours=12)) if action == "grant" else None,
     )
 
 
@@ -169,3 +170,28 @@ def test_revoked_delegation_cannot_be_resumed_or_reused():
             assert "already exists" in str(exc)
         else:
             raise AssertionError("revoked delegation ID must not be reused")
+
+
+def test_tampered_delegation_state_fails_closed_against_audit():
+    import json
+
+    with tempfile.TemporaryDirectory() as tmp:
+        authority, registry = build_registry(tmp)
+        registry.grant(
+            delegation_id=DELEGATION_ID,
+            delegate_id=DELEGATE_ID,
+            permission="research",
+            scope="offline-repository-analysis",
+            delegation_expires_at=NOW + timedelta(hours=12),
+            authorization=make_override("grant"),
+        )
+        state_path = Path(tmp) / "delegations.json"
+        state = json.loads(state_path.read_text())
+        state[DELEGATION_ID]["status"] = "REVOKED"
+        state_path.write_text(json.dumps(state))
+        try:
+            DelegationRegistry(authority, state_path, clock=lambda: NOW)
+        except OwnerAuthorityError as exc:
+            assert "refusing permissions" in str(exc)
+        else:
+            raise AssertionError("tampered delegation state must fail closed")
