@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Callable, Iterable
+from datetime import datetime, timezone
+from typing import Callable
 
+from ...governance.owner_authority import (
+    OwnerAuthority,
+    OwnerOverride,
+    OverrideReceipt,
+)
 from .artifact import Artifact, Sensitivity
 
 
-# Patterns that must never appear in outbound marketing artifacts
 _FORBIDDEN = [
-    re.compile(r"(?i)api[_-]?key\s*[:=]"),
-    re.compile(r"(?i)secret\s*[:=]"),
-    re.compile(r"(?i)password\s*[:=]"),
+    re.compile(r"(?i)api[_-]?key\\s*[:=]"),
+    re.compile(r"(?i)secret\\s*[:=]"),
+    re.compile(r"(?i)password\\s*[:=]"),
     re.compile(r"(?i)BEGIN (RSA |OPENSSH )?PRIVATE KEY"),
     re.compile(r"(?i)sk-[a-zA-Z0-9]{20,}"),
     re.compile(r"(?i)xox[baprs]-[0-9a-zA-Z-]{10,}"),
@@ -30,10 +35,10 @@ class GateResult:
 
 
 class ArtifactHarness:
-    """Gated pipeline: draft → validate → approve → package.
+    """Gated artifact pipeline with a separate authenticated owner exception path.
 
-    Brain-L / StackAlign may only feed *drafts* into this harness.
-    Brain-C (5-Senses Expert / human) controls approval.
+    Owner exceptions authorize a scoped workflow decision; they do not change
+    validation findings, truth status, or the underlying evidence.
     """
 
     def __init__(
@@ -41,20 +46,25 @@ class ArtifactHarness:
         *,
         allow_restricted: bool = False,
         expert_checker: Callable[[Artifact], bool] | None = None,
+        owner_authority: OwnerAuthority | None = None,
     ) -> None:
         self.allow_restricted = allow_restricted
         self.expert_checker = expert_checker
+        self.owner_authority = owner_authority
         self._store: dict[str, Artifact] = {}
+        self._owner_receipts: dict[str, tuple[OverrideReceipt, str, int, tuple[str, ...]]] = {}
 
-    # ----- stage 1: accept draft -----
     def accept_draft(self, artifact: Artifact) -> Artifact:
         artifact.recompute_digest()
         artifact.gates.human_approved = False
         artifact.gates.expert_ok = False
+        artifact.gates.owner_exception_status = ""
+        artifact.gates.owner_exception_audit_hash = ""
+        artifact.gates.owner_exception_expires_at = ""
+        self._owner_receipts.pop(artifact.id, None)
         self._store[artifact.id] = artifact
         return artifact
 
-    # ----- stage 2: validate -----
     def validate(self, artifact_id: str) -> GateResult:
         art = self._require(artifact_id)
         result = GateResult(ok=True)
@@ -63,7 +73,6 @@ class ArtifactHarness:
             result.reject("empty title")
         if not art.body.strip():
             result.reject("empty body")
-
         if art.sensitivity == Sensitivity.RESTRICTED and not self.allow_restricted:
             result.reject("restricted sensitivity not allowed by policy")
 
@@ -71,15 +80,12 @@ class ArtifactHarness:
             if pat.search(art.body) or pat.search(art.title):
                 result.reject(f"forbidden pattern: {pat.pattern}")
 
-        # Digest integrity
         expected = art.provenance.content_sha256
         actual = art.recompute_digest()
         if expected and expected != actual:
             result.reject("content digest mismatch")
-
         return result
 
-    # ----- stage 3: approve -----
     def approve(
         self,
         artifact_id: str,
@@ -97,31 +103,77 @@ class ArtifactHarness:
             if not art.gates.expert_ok:
                 result.reject("expert checker denied")
         elif run_expert and self.expert_checker is None:
-            # No expert hooked — do not auto-pass
             art.gates.expert_ok = False
 
         if human:
             art.gates.human_approved = True
-
         if not (art.gates.human_approved or art.gates.expert_ok):
             result.reject("requires human_approved or expert_ok")
-
         return result
 
-    # ----- stage 4: package (immutable snapshot) -----
+    def authorize_owner_override(
+        self, artifact_id: str, override: OwnerOverride
+    ) -> OverrideReceipt:
+        """Authorize an exception bound to the current artifact digest and version.
+
+        The caller cannot supply a free-form target/scope: both are checked
+        against the stored artifact. A new draft or content mutation invalidates
+        the stored receipt at package time.
+        """
+        if self.owner_authority is None:
+            raise PermissionError("owner authority provider is not configured")
+        art = self._require(artifact_id)
+        digest = art.recompute_digest()
+        expected_scope = f"artifact:{art.id}:version:{art.version}:sha256:{digest}"
+        if override.target != art.id or override.scope != expected_scope:
+            raise PermissionError("owner override target/scope does not match this artifact version")
+        if digest not in override.supporting_evidence:
+            raise PermissionError("owner override evidence must include the current artifact SHA-256")
+        if override.action not in {"approve", "authorize_exception"}:
+            raise PermissionError("this harness accepts only owner approve/exception actions")
+        current_gate = self.approve(artifact_id, human=False, run_expert=True)
+        if override.action == "approve" and not current_gate.ok:
+            raise PermissionError("owner approve cannot bypass failed validation; use an explicit exception")
+        receipt = self.owner_authority.authorize(override)
+        self._owner_receipts[artifact_id] = (
+            receipt, digest, art.version, tuple(current_gate.reasons)
+        )
+        return receipt
+
     def package(self, artifact_id: str) -> Artifact:
         art = self._require(artifact_id)
-        gate = self.approve(artifact_id, human=art.gates.human_approved, run_expert=False)
-        if not gate.ok and not (art.gates.human_approved or art.gates.expert_ok):
-            raise PermissionError(f"cannot package: {gate.reasons}")
-        # bump version for packaged form
+        gate = self.approve(
+            artifact_id, human=art.gates.human_approved, run_expert=False
+        )
+        if not gate.ok:
+            stored = self._owner_receipts.get(artifact_id)
+            if stored is None:
+                raise PermissionError(f"cannot package: {gate.reasons}")
+            receipt, digest, version, original_reasons = stored
+            now = datetime.now(timezone.utc)
+            if (
+                receipt.action != "authorize_exception"
+                or receipt.status != "OWNER_AUTHORIZED_EXCEPTION"
+                or receipt.target != art.id
+                or receipt.scope != f"artifact:{art.id}:version:{art.version}:sha256:{art.recompute_digest()}"
+                or receipt.expires_at <= now
+                or digest != art.provenance.content_sha256
+                or version != art.version
+            ):
+                raise PermissionError("owner exception is invalid, expired, or no longer matches artifact")
+            art.gates.owner_exception_status = "OWNER_AUTHORIZED_EXCEPTION"
+            art.gates.owner_exception_audit_hash = receipt.audit_hash
+            art.gates.owner_exception_expires_at = receipt.expires_at.isoformat()
+            art.gates.policy_notes = (
+                "OWNER-AUTHORIZED EXCEPTION; verification findings remain failed/unresolved: "
+                + "; ".join(original_reasons)
+            )
         packaged = Artifact.from_dict(art.to_dict())
         packaged.version = art.version + 1
         packaged.recompute_digest()
         self._store[packaged.id] = packaged
         return packaged
 
-    # ----- queries -----
     def get(self, artifact_id: str) -> Artifact | None:
         return self._store.get(artifact_id)
 
