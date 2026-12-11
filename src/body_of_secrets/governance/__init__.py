@@ -1,5 +1,7 @@
 """Human authority and governance controls for Body of Secrets."""
 from .owner_authority import (
+    DelegationRecord,
+    DelegationRegistry,
     HashChainAuditLog,
     OwnerAuthority,
     OwnerAuthorityError,
@@ -8,6 +10,8 @@ from .owner_authority import (
 )
 
 __all__ = [
+    "DelegationRecord",
+    "DelegationRegistry",
     "HashChainAuditLog",
     "OwnerAuthority",
     "OwnerAuthorityError",
