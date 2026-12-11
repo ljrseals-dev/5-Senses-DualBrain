@@ -48,6 +48,9 @@ class Gates:
     consent_required: bool = True
     human_approved: bool = False
     policy_notes: str = ""
+    owner_exception_status: str = ""
+    owner_exception_audit_hash: str = ""
+    owner_exception_expires_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -111,6 +114,9 @@ class Artifact:
                 consent_required=bool(gates.get("consent_required", True)),
                 human_approved=bool(gates.get("human_approved", False)),
                 policy_notes=str(gates.get("policy_notes", "")),
+                owner_exception_status=str(gates.get("owner_exception_status", "")),
+                owner_exception_audit_hash=str(gates.get("owner_exception_audit_hash", "")),
+                owner_exception_expires_at=str(gates.get("owner_exception_expires_at", "")),
             ),
             version=int(data.get("version", 1)),
         )
