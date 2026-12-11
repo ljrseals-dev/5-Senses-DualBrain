@@ -39,3 +39,36 @@ The system must provide a safe stop and permission-revocation path. Remote confi
 ---
 
 This document establishes the owner-authority contract. Implementations must enforce it through authenticated controls, scoped authorization, durable audit records, and explicit exception handling; a written policy alone is not proof that those mechanisms are implemented.
+
+
+## Phase 2 reference implementation status
+
+The Python governance module at
+`src/body_of_secrets/governance/owner_authority.py` provides a reference
+authorization boundary:
+
+- The host must inject an authenticator. There is no built-in password, session,
+  token, or identity-provider implementation, and no default allow path.
+- The configured designated-owner identity is compared before authorization.
+- Overrides require a reason, explicit target and scope, risk assessment,
+  original AI decision, evidence references, issue time and expiry.
+- Override duration is bounded by the configured maximum (24 hours by default).
+- A hash-chained JSONL audit record is appended and fsynced before an authorization
+  receipt is returned. The receipt labels the action as an owner-authorized
+  exception and records that verification status was not changed.
+- Invalid authentication, malformed scope/evidence, expired or overlong
+  overrides, and an invalid audit chain fail closed.
+
+**Important limitations:** the hash chain is tamper-evident, not immutable against
+a privileged filesystem administrator. Production deployments must forward audit
+events to separately administered append-only/WORM storage, protect the host
+authentication provider and signing/session material, and enforce concurrency
+controls around audit appends. This reference module does not itself execute
+actions, grant operating-system permissions, integrate with Brain-C's decision
+store, or prove that downstream tools enforce the returned scope. Callers must
+check receipt scope and expiry at the point of execution and must preserve all
+failed verification results.
+
+The test suite includes success, wrong-owner, failed-authentication, expiry,
+duration, missing-risk, missing-evidence and audit-tampering cases. Tests have
+not yet been executed in this environment.
