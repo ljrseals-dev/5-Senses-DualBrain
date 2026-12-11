@@ -131,9 +131,10 @@ class ArtifactHarness:
             raise PermissionError("owner override evidence must include the current artifact SHA-256")
         if override.action not in {"approve", "authorize_exception"}:
             raise PermissionError("this harness accepts only owner approve/exception actions")
+        validation = self.validate(artifact_id)
         current_gate = self.approve(artifact_id, human=False, run_expert=True)
-        if override.action == "approve" and not current_gate.ok:
-            raise PermissionError("owner approve cannot bypass failed validation; use an explicit exception")
+        if override.action == "approve" and not validation.ok:
+            raise PermissionError("owner approval cannot bypass failed validation; use an explicit exception")
         receipt = self.owner_authority.authorize(override)
         self._owner_receipts[artifact_id] = (
             receipt, digest, art.version, tuple(current_gate.reasons)
@@ -151,9 +152,17 @@ class ArtifactHarness:
                 raise PermissionError(f"cannot package: {gate.reasons}")
             receipt, digest, version, original_reasons = stored
             now = datetime.now(timezone.utc)
+            validation_now = self.validate(artifact_id)
+            action_valid = (
+                receipt.action == "authorize_exception"
+                and receipt.status == "OWNER_AUTHORIZED_EXCEPTION"
+            ) or (
+                receipt.action == "approve"
+                and receipt.status == "OWNER_AUTHORIZED_DECISION"
+                and validation_now.ok
+            )
             if (
-                receipt.action != "authorize_exception"
-                or receipt.status != "OWNER_AUTHORIZED_EXCEPTION"
+                not action_valid
                 or receipt.target != art.id
                 or receipt.scope != f"artifact:{art.id}:version:{art.version}:sha256:{art.recompute_digest()}"
                 or receipt.expires_at <= now
@@ -161,11 +170,11 @@ class ArtifactHarness:
                 or version != art.version
             ):
                 raise PermissionError("owner exception is invalid, expired, or no longer matches artifact")
-            art.gates.owner_exception_status = "OWNER_AUTHORIZED_EXCEPTION"
+            art.gates.owner_exception_status = receipt.status
             art.gates.owner_exception_audit_hash = receipt.audit_hash
             art.gates.owner_exception_expires_at = receipt.expires_at.isoformat()
             art.gates.policy_notes = (
-                "OWNER-AUTHORIZED EXCEPTION; verification findings remain failed/unresolved: "
+                "OWNER-AUTHORIZED DECISION; verification findings remain unchanged: "
                 + "; ".join(original_reasons)
             )
         packaged = Artifact.from_dict(art.to_dict())
