@@ -81,7 +81,7 @@ class ArtifactHarness:
                 result.reject(f"forbidden pattern: {pat.pattern}")
 
         expected = art.provenance.content_sha256
-        actual = art.recompute_digest()
+        actual = art.calculate_digest()
         if expected and expected != actual:
             result.reject("content digest mismatch")
         return result
@@ -123,7 +123,9 @@ class ArtifactHarness:
         if self.owner_authority is None:
             raise PermissionError("owner authority provider is not configured")
         art = self._require(artifact_id)
-        digest = art.recompute_digest()
+        digest = art.calculate_digest()
+        if digest != art.provenance.content_sha256:
+            raise PermissionError("artifact changed since draft acceptance; re-accept as a new draft")
         expected_scope = f"artifact:{art.id}:version:{art.version}:sha256:{digest}"
         if override.target != art.id or override.scope != expected_scope:
             raise PermissionError("owner override target/scope does not match this artifact version")
@@ -164,7 +166,7 @@ class ArtifactHarness:
             if (
                 not action_valid
                 or receipt.target != art.id
-                or receipt.scope != f"artifact:{art.id}:version:{art.version}:sha256:{art.recompute_digest()}"
+                or receipt.scope != f"artifact:{art.id}:version:{art.version}:sha256:{art.calculate_digest()}"
                 or receipt.expires_at <= now
                 or digest != art.provenance.content_sha256
                 or version != art.version
