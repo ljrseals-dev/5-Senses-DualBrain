@@ -72,3 +72,34 @@ failed verification results.
 The test suite includes success, wrong-owner, failed-authentication, expiry,
 duration, missing-risk, missing-evidence and audit-tampering cases. Tests have
 not yet been executed in this environment.
+
+
+## Artifact harness enforcement
+
+The artifact harness accepts owner-authorized actions only when an
+`OwnerAuthority` instance is explicitly injected. The harness binds the override
+to the exact artifact ID, version and SHA-256 digest. The digest must also appear
+in the override's supporting-evidence references.
+
+- An owner `approve` decision may satisfy the approval gate only when ordinary
+  artifact validation passes. It cannot waive a failed validation.
+- An owner `authorize_exception` decision may authorize packaging despite a
+  recorded harness/Expert rejection. The original gate findings are retained in
+  the packaged artifact's policy notes and the exception's audit hash, status and
+  expiry are stored as structured gate metadata.
+- The exception receipt is held by the harness instance and is checked against
+  the artifact ID, version, current digest, action and expiry at packaging time.
+  Content changes or a new artifact version invalidate the receipt.
+- Neither action changes `truth_status`, `human_approved`, `expert_ok`, or the
+  original validation findings into a successful verification result.
+
+The risk assessment must explicitly address security, privacy, legal and
+operational domains. The host authenticator remains responsible for verifying
+the actual owner session; a boolean in caller-supplied context is only suitable
+for tests, not production authentication.
+
+This integration authorizes a package workflow decision only. It does not
+authorize SMTP dispatch, production release, system-level privilege escalation,
+or bypass of consent/suppression requirements. Those execution boundaries must
+independently verify their own approvals, consent state and owner-authorization
+scope.
