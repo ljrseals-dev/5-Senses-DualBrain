@@ -29,7 +29,7 @@ class OwnerAuthorityTests(unittest.TestCase):
         self.path = Path(self.temp.name) / "audit" / "owner.jsonl"
         self.audit = HashChainAuditLog(self.path)
         self.authority = OwnerAuthority(
-            "lewis-james-seals-jr",
+            "Lewis James Seals Jr.",
             lambda owner, context: context.get("authenticated") is True,
             self.audit,
             clock=lambda: NOW,
@@ -37,7 +37,7 @@ class OwnerAuthorityTests(unittest.TestCase):
 
     def override(self, **changes):
         values = {
-            "owner_id": "lewis-james-seals-jr",
+            "owner_id": "Lewis James Seals Jr.",
             "action": "authorize_exception",
             "target": "release:build-123",
             "scope": "staging environment only",
@@ -66,7 +66,7 @@ class OwnerAuthorityTests(unittest.TestCase):
         self.assertEqual(receipt.status, "OWNER_AUTHORIZED_EXCEPTION")
         self.assertEqual(receipt.audit_sequence, 1)
         record = json.loads(self.path.read_text().splitlines()[0])
-        self.assertEqual(record["owner_id"], "lewis-james-seals-jr")
+        self.assertEqual(record["owner_id"], "Lewis James Seals Jr.")
         self.assertEqual(record["original_ai_decision"]["decision"], "REJECT")
         self.assertEqual(record["original_ai_decision"]["verification_status"], "FAILED")
         self.assertEqual(record["verification_status"], "NOT_CHANGED_BY_OVERRIDE")
