@@ -3,7 +3,7 @@ name: Python tests
 on:
   pull_request:
   push:
-    branches: [main]
+    branches: [main, 'owner-supremacy/**']
 
 permissions:
   contents: read
