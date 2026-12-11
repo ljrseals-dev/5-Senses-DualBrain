@@ -98,6 +98,13 @@ class OwnerAuthorityTests(unittest.TestCase):
             self.authority.authorize(self.override(risks=()))
         self.assertFalse(self.path.exists())
 
+
+    def test_incomplete_risk_domains_rejected(self):
+        incomplete = ("Security: finding remains.", "Privacy: reviewed.")
+        with self.assertRaises(OwnerAuthorityError):
+            self.authority.authorize(self.override(risks=incomplete))
+        self.assertFalse(self.path.exists())
+
     def test_missing_evidence_rejected(self):
         with self.assertRaises(OwnerAuthorityError):
             self.authority.authorize(self.override(supporting_evidence=()))
