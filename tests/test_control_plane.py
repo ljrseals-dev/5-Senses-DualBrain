@@ -1,10 +1,14 @@
 """Tests for signed remote directive validation and local policy boundaries."""
 from __future__ import annotations
 import base64
+import sys
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(ROOT))
 
 from body_of_secrets.integrations.control_plane import (
     DirectiveError, RemoteDirectiveLoader, VersionStore, canonical_payload, render_directives,
@@ -36,7 +40,9 @@ class ControlPlaneTests(unittest.TestCase):
             "config_version": version,
             "issued_at": NOW.isoformat().replace("+00:00", "Z"),
             "expires_at": (expires or NOW + timedelta(hours=12)).isoformat().replace("+00:00", "Z"),
-            "directives": directives or {"agent_coding_standards": "Prefer simple code."},
+            "directives": directives if directives is not None else {
+                "agent_coding_standards": "Prefer simple code."
+            },
         }
         signature = base64.b64encode(self.private.sign(canonical_payload(payload))).decode("ascii")
         return {"key_id": "test-key", "payload": payload, "signature": signature}
