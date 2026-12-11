@@ -118,6 +118,8 @@ class PlatformRuntime:
         decision=self.ports.brain_c.review_build(candidate, report)
         needs_exception=(decision.decision != "APPROVE" or not report.verification_passed)
         grant=self.ports.owner.request_release(candidate, report, decision)
+        if grant is None:
+            return PlatformResult(WorkflowState.AWAITING_OWNER,candidate,report,decision,None,"Owner approval adapter returned no decision.")
         if not grant.authorized:
             return PlatformResult(WorkflowState.AWAITING_OWNER,candidate,report,decision,grant,"Explicit owner release authorization is still required.")
         self._validate_owner_record(grant, report.artifact_digest)
