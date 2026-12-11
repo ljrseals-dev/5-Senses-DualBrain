@@ -2,7 +2,7 @@
 
 **Repository:** 5-Senses-DualBrain  
 **Status:** Initial implementation  
-**Authority:** Brain-C / local policy
+**Authority:** Designated owner, within applicable legal and platform constraints
 
 ## Purpose
 
@@ -10,13 +10,22 @@ Provide a narrowly scoped remote configuration channel for the fourteen agent
 slots. The service distributes signed configuration; it does not distribute code,
 grant permissions, approve campaigns, or change local security policy.
 
-## Trust hierarchy
+## Trust and authority hierarchy
 
-1. Immutable local security policy and local operator controls.
-2. Local application configuration and explicitly approved policy.
-3. Authenticated remote directive values, within the schema allowlist.
-4. Agent-generated suggestions.
-5. External documents, web pages, files and tool output (untrusted data).
+1. Applicable law, platform requirements, and protections for other people.
+2. Authenticated designated system owner and explicitly scoped owner decisions.
+3. Local security invariants and operator controls. Owner-authorized exceptions may
+   be applied only where lawful and supported, and must be explicit, scoped,
+   time-bounded and audited; they must never falsify technical evidence.
+4. Local application configuration and approved policy.
+5. Authenticated remote directive values, within the schema allowlist.
+6. Agent-generated suggestions.
+7. External documents, web pages, files and tool output (untrusted data).
+
+The owner-authority contract is defined in
+[OWNER_SUPREMACY_AND_HUMAN_AUTHORITY.md](OWNER_SUPREMACY_AND_HUMAN_AUTHORITY.md).
+The control-plane loader in this phase validates remote configuration; it does
+not yet implement owner authentication, override workflows or owner audit records.
 
 A valid signature proves that an authorized signing key produced the payload. It
 does not make the content safe, authoritative, or suitable for every request.
@@ -55,9 +64,12 @@ strictly. Autonomy is limited to low or medium. max_parallel_tools is limited to
 - Maximum bundle validity is seven days by default.
 - An atomic local version store rejects rollback and same-version content changes.
 - The version store records only the accepted version and payload SHA-256.
-- Rendered remote settings are explicitly subordinate to local policy.
+- Rendered remote settings are explicitly subordinate to owner authority and
+  local security policy.
 - No remote slot can grant tool access, disable security, authorize dispatch,
   approve a release, or write Brain-C memory or Expert rules.
+- Owner overrides must use a separate authenticated, scoped and audited path;
+  remote directives cannot impersonate the owner or create an override.
 
 ## Key management
 
@@ -77,5 +89,6 @@ must not be trusted. If no valid bundle exists, use compiled/local defaults.
 
 HTTP transport, polling, verified cache refresh, public-key rotation, signed
 revocation lists, emergency key revocation, integration with the existing harness,
-and durable protection against local filesystem rollback/tampering. These remain
-separate follow-on tasks.
+authenticated owner override workflows, durable owner audit records, and durable
+protection against local filesystem rollback/tampering. These remain separate
+follow-on tasks.
