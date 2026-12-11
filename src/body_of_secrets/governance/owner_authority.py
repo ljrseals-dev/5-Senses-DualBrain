@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -132,7 +133,7 @@ class OwnerAuthority:
     """Authorize explicit owner overrides after host-provided authentication."""
 
     ALLOWED_ACTIONS = frozenset({
-        "approve", "reject", "suspend", "resume", "revoke", "authorize_exception",
+        "grant", "approve", "reject", "suspend", "resume", "revoke", "authorize_exception",
     })
 
     def __init__(
@@ -218,3 +219,209 @@ class OwnerAuthority:
             sequence, digest, override.owner_id, override.action,
             override.target, override.scope, expires, status,
         )
+
+
+@dataclass(frozen=True)
+class DelegationRecord:
+    """Current state of one explicitly scoped delegated permission."""
+
+    delegation_id: str
+    delegate_id: str
+    permission: str
+    scope: str
+    granted_at: datetime
+    expires_at: datetime
+    status: str
+    last_audit_hash: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "delegation_id": self.delegation_id,
+            "delegate_id": self.delegate_id,
+            "permission": self.permission,
+            "scope": self.scope,
+            "granted_at": self.granted_at.isoformat(),
+            "expires_at": self.expires_at.isoformat(),
+            "status": self.status,
+            "last_audit_hash": self.last_audit_hash,
+        }
+
+
+class DelegationRegistry:
+    """Persist and enforce owner-controlled grant/suspend/resume/revoke state.
+
+    Every state transition requires a matching authenticated OwnerOverride.
+    The registry is a local reference implementation; callers must still check
+    is_allowed() at each tool/agent execution boundary.
+    """
+
+    ACTIVE = "ACTIVE"
+    SUSPENDED = "SUSPENDED"
+    REVOKED = "REVOKED"
+
+    def __init__(
+        self,
+        authority: OwnerAuthority,
+        state_path: str | os.PathLike[str],
+        *,
+        clock: Callable[[], datetime] | None = None,
+    ):
+        self.authority = authority
+        self.state_path = Path(state_path)
+        self.clock = clock or (lambda: datetime.now(UTC))
+        self._records = self._load()
+
+    def _load(self) -> dict[str, DelegationRecord]:
+        if not self.state_path.exists():
+            return {}
+        try:
+            raw = json.loads(self.state_path.read_text(encoding="utf-8"))
+            if not isinstance(raw, dict):
+                raise ValueError("state must be an object")
+            records = {}
+            for key, item in raw.items():
+                if not isinstance(item, dict) or item.get("delegation_id") != key:
+                    raise ValueError("invalid delegation record")
+                records[key] = DelegationRecord(
+                    delegation_id=key,
+                    delegate_id=item["delegate_id"],
+                    permission=item["permission"],
+                    scope=item["scope"],
+                    granted_at=datetime.fromisoformat(item["granted_at"]),
+                    expires_at=datetime.fromisoformat(item["expires_at"]),
+                    status=item["status"],
+                    last_audit_hash=item["last_audit_hash"],
+                )
+                if records[key].status not in {self.ACTIVE, self.SUSPENDED, self.REVOKED}:
+                    raise ValueError("invalid delegation status")
+            return records
+        except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError) as exc:
+            raise OwnerAuthorityError("delegation state invalid; refusing permissions") from exc
+
+    def _save(self) -> None:
+        self.state_path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            key: record.to_dict()
+            for key, record in sorted(self._records.items())
+        }
+        data = json.dumps(payload, sort_keys=True, separators=(",", ":"), allow_nan=False) + "\n"
+        fd, temporary = tempfile.mkstemp(prefix=".delegations-", dir=str(self.state_path.parent))
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(temporary, self.state_path)
+            dir_fd = os.open(self.state_path.parent, os.O_RDONLY)
+            try:
+                os.fsync(dir_fd)
+            finally:
+                os.close(dir_fd)
+        except OSError as exc:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise OwnerAuthorityError("could not persist delegation state; refusing operation") from exc
+
+    @staticmethod
+    def _target_scope(
+        delegation_id: str, delegate_id: str, permission: str, scope: str
+    ) -> tuple[str, str]:
+        return (
+            f"delegation:{delegation_id}",
+            f"delegate:{delegate_id}|permission:{permission}|scope:{scope}",
+        )
+
+    def grant(
+        self,
+        *,
+        delegation_id: str,
+        delegate_id: str,
+        permission: str,
+        scope: str,
+        delegation_expires_at: datetime,
+        authorization: OwnerOverride,
+    ) -> DelegationRecord:
+        now = _utc(self.clock(), "clock")
+        expires = _utc(delegation_expires_at, "delegation_expires_at")
+        if not all(isinstance(v, str) and v.strip() for v in (
+            delegation_id, delegate_id, permission, scope
+        )):
+            raise OwnerAuthorityError("delegation identity, permission and scope are required")
+        if delegation_id in self._records:
+            raise OwnerAuthorityError("delegation ID already exists; revoked IDs cannot be reused")
+        if expires <= now:
+            raise OwnerAuthorityError("delegation expiry must be in the future")
+        target, expected_scope = self._target_scope(
+            delegation_id, delegate_id, permission, scope
+        )
+        if authorization.action != "grant" or authorization.target != target or authorization.scope != expected_scope:
+            raise OwnerAuthorityError("owner grant authorization does not match requested delegation")
+        receipt = self.authority.authorize(authorization)
+        record = DelegationRecord(
+            delegation_id, delegate_id, permission, scope, now, expires,
+            self.ACTIVE, receipt.audit_hash,
+        )
+        self._records[delegation_id] = record
+        self._save()
+        return record
+
+    def _transition(
+        self, delegation_id: str, action: str, authorization: OwnerOverride
+    ) -> DelegationRecord:
+        record = self._records.get(delegation_id)
+        if record is None:
+            raise OwnerAuthorityError("unknown delegation")
+        allowed = {
+            "suspend": {self.ACTIVE},
+            "resume": {self.SUSPENDED},
+            "revoke": {self.ACTIVE, self.SUSPENDED},
+        }
+        if action not in allowed or record.status not in allowed[action]:
+            raise OwnerAuthorityError("invalid delegation state transition")
+        target, expected_scope = self._target_scope(
+            record.delegation_id, record.delegate_id, record.permission, record.scope
+        )
+        if (
+            authorization.action != action
+            or authorization.target != target
+            or authorization.scope != expected_scope
+        ):
+            raise OwnerAuthorityError("owner authorization does not match delegation transition")
+        receipt = self.authority.authorize(authorization)
+        status = {
+            "suspend": self.SUSPENDED,
+            "resume": self.ACTIVE,
+            "revoke": self.REVOKED,
+        }[action]
+        updated = DelegationRecord(
+            record.delegation_id, record.delegate_id, record.permission,
+            record.scope, record.granted_at, record.expires_at, status,
+            receipt.audit_hash,
+        )
+        self._records[delegation_id] = updated
+        self._save()
+        return updated
+
+    def suspend(self, delegation_id: str, authorization: OwnerOverride) -> DelegationRecord:
+        return self._transition(delegation_id, "suspend", authorization)
+
+    def resume(self, delegation_id: str, authorization: OwnerOverride) -> DelegationRecord:
+        return self._transition(delegation_id, "resume", authorization)
+
+    def revoke(self, delegation_id: str, authorization: OwnerOverride) -> DelegationRecord:
+        return self._transition(delegation_id, "revoke", authorization)
+
+    def is_allowed(self, delegation_id: str, *, at: datetime | None = None) -> bool:
+        record = self._records.get(delegation_id)
+        if record is None or record.status != self.ACTIVE:
+            return False
+        now = _utc(at or self.clock(), "at")
+        return now < record.expires_at
+
+    def get(self, delegation_id: str) -> DelegationRecord | None:
+        return self._records.get(delegation_id)
+
+    def list(self) -> list[DelegationRecord]:
+        return list(self._records.values())
