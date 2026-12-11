@@ -1,6 +1,7 @@
 name: DualBrain Python contract tests
 
 on:
+  workflow_dispatch:
   push:
     branches:
       - "target-platform/**"
@@ -10,10 +11,15 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: dualbrain-python-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   python-tests:
     name: Python ${{ matrix.python-version }}
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
