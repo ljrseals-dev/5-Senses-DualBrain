@@ -48,6 +48,9 @@ class Gates:
     consent_required: bool = True
     human_approved: bool = False
     policy_notes: str = ""
+    owner_exception_status: str = ""
+    owner_exception_audit_hash: str = ""
+    owner_exception_expires_at: str = ""
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -65,9 +68,14 @@ class Artifact:
     version: int = 1
     id: str = field(default_factory=lambda: f"art_{uuid.uuid4().hex[:12]}")
 
-    def recompute_digest(self) -> str:
+    def calculate_digest(self) -> str:
+        """Calculate content identity without mutating stored provenance."""
         payload = f"{self.kind.value}|{self.title}|{self.body}|{self.version}"
-        digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
+        return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+    def recompute_digest(self) -> str:
+        """Refresh provenance digest when creating or intentionally revising a draft."""
+        digest = self.calculate_digest()
         self.provenance.content_sha256 = digest
         return digest
 
@@ -111,6 +119,9 @@ class Artifact:
                 consent_required=bool(gates.get("consent_required", True)),
                 human_approved=bool(gates.get("human_approved", False)),
                 policy_notes=str(gates.get("policy_notes", "")),
+                owner_exception_status=str(gates.get("owner_exception_status", "")),
+                owner_exception_audit_hash=str(gates.get("owner_exception_audit_hash", "")),
+                owner_exception_expires_at=str(gates.get("owner_exception_expires_at", "")),
             ),
             version=int(data.get("version", 1)),
         )
